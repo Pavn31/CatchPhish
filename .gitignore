@@ -28,3 +28,11 @@ Thumbs.db
 
 # Secrets and local data
 secrets.json
+
+# Local runtime data
+*.db
+*.db-shm
+*.db-wal
+uploads/
+reports/
+tmp/

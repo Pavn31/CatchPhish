@@ -5,7 +5,7 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from backend.main import analyze_content, analyze_image_bytes
+from backend.main import analyze_content, analyze_image_bytes, validate_external_url
 
 
 def indicator_names(result):
@@ -92,3 +92,22 @@ def test_screenshot_pipeline_accepts_valid_image():
 def test_image_pipeline_rejects_invalid_image():
     with pytest.raises(Exception):
         analyze_image_bytes(b"not an image", "bad.png")
+
+
+def test_email_impersonation_and_authentication_failure_are_explained():
+    result = analyze_content(
+        "From: security@paypal-login.example\n"
+        "DMARC: fail\nPlease verify your password and OTP immediately."
+    )
+
+    names = indicator_names(result)
+    assert "Email sender domain impersonation" in names
+    assert "Email authentication result is not passing" in names
+    assert result["threat_category"] in {"Phishing Email", "OTP / Credential Theft"}
+    assert 0 < result["confidence"] <= 100
+
+
+def test_ssrf_guard_rejects_private_and_non_web_destinations():
+    assert validate_external_url("http://127.0.0.1/admin")[0] is False
+    assert validate_external_url("http://169.254.169.254/latest/meta-data")[0] is False
+    assert validate_external_url("file:///etc/passwd")[0] is False

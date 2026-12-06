@@ -1,5 +1,6 @@
 
 import hashlib
+import base64
 import hmac
 import ipaddress
 import logging
@@ -9,6 +10,9 @@ import secrets
 import sqlite3
 import warnings
 import io
+import json
+import socket
+import time
 
 from collections import defaultdict
 from pathlib import Path
@@ -84,6 +88,10 @@ MAX_CONTENT_LENGTH = 10_000
 MAX_URLS = 30
 PASSWORD_ITERATIONS = 600_000
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_HISTORY_ROWS = 100
+RATE_LIMIT_WINDOW_SECONDS = 60
+RATE_LIMIT_MAX_REQUESTS = 30
+_rate_limit_buckets = defaultdict(list)
 
 try:
     from PIL import Image
@@ -115,6 +123,7 @@ except ImportError:  # pragma: no cover - optional URLScan integration
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "").strip()
 URLSCAN_API_KEY = os.getenv("URLSCAN_API_KEY", "").strip()
+VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY", "").strip()
 SUPABASE_CLIENT = None
 
 if create_client and SUPABASE_URL and SUPABASE_SECRET_KEY and not SUPABASE_SECRET_KEY.startswith("CHANGE_ME"):
@@ -138,9 +147,21 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_URLS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if IS_PRODUCTION:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 
 app.add_middleware(
     SessionMiddleware,
@@ -169,10 +190,14 @@ def get_db():
 
 
 def initialize_database():
-    with get_db() as connection:
-        connection.execute("PRAGMA journal_mode = WAL")
+    try:
+        with get_db() as connection:
+            try:
+                connection.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.OperationalError:
+                logger.warning("SQLite WAL mode is unavailable; continuing with the configured database.")
 
-        connection.execute(
+            connection.execute(
             """
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -184,6 +209,31 @@ def initialize_database():
             )
             """
         )
+            connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scan_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                input_type TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                content_preview TEXT NOT NULL DEFAULT '',
+                risk_score INTEGER NOT NULL,
+                risk_level TEXT NOT NULL,
+                confidence INTEGER NOT NULL DEFAULT 0,
+                threat_category TEXT NOT NULL DEFAULT 'General review',
+                verdict TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_scan_history_user_created ON scan_history(user_id, created_at DESC)")
+    except sqlite3.OperationalError:
+        # Pure detector use and health diagnostics should still be importable when
+        # a deployment mounts its database read-only. Auth/history will report a
+        # database error until a writable DATABASE_PATH is configured.
+        logger.warning("Database initialization is unavailable; configure a writable DATABASE_PATH.")
 
 
 initialize_database()
@@ -282,6 +332,34 @@ class AnalyzeRequest(BaseModel):
     )
 
     scan_type: str = Field(default="auto", max_length=30)
+
+    @field_validator("scan_type")
+    @classmethod
+    def clean_scan_type(cls, value):
+        allowed = {"auto", "sms", "url", "email", "phone", "qr", "screenshot", "whatsapp", "sqli"}
+        value = value.strip().lower()
+        if value not in allowed:
+            raise ValueError("Unsupported analysis type.")
+        return value
+
+
+def enforce_rate_limit(request: Request, bucket: str):
+    """Small in-process guard for abuse; deployments can replace this with a shared limiter."""
+    client = request.client.host if request.client else "unknown"
+    key = f"{bucket}:{client}"
+    now = time.monotonic()
+    recent = [stamp for stamp in _rate_limit_buckets[key] if now - stamp < RATE_LIMIT_WINDOW_SECONDS]
+    if len(recent) >= RATE_LIMIT_MAX_REQUESTS:
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.")
+    recent.append(now)
+    _rate_limit_buckets[key] = recent
+
+
+def session_user(request: Request):
+    user = request.session.get("user")
+    if not user or not user.get("id"):
+        raise HTTPException(status_code=401, detail="Sign in to access this resource.")
+    return user
 
 
 # ============================================================
@@ -569,6 +647,38 @@ CONTENT_RULES = [
         "points": 28,
         "description": "The content pressures the recipient to scan a QR code for a payment or refund.",
     },
+    {
+        "name": "UPI collect or refund trap",
+        "category": "upi_scam",
+        "pattern": r"\b(?:upi|paytm|phonepe|gpay|bharatpe)\b.{0,80}\b(?:collect request|approve|accept|receive|refund|cashback|reverse payment)\b",
+        "severity": "HIGH",
+        "points": 27,
+        "description": "The message links a UPI or wallet action with a collect, refund, or approval request.",
+    },
+    {
+        "name": "Job or investment lure",
+        "category": "job_investment_scam",
+        "pattern": r"\b(?:work from home|part[- ]?time job|guaranteed returns|double your money|investment plan|crypto profit|registration fee)\b",
+        "severity": "MEDIUM",
+        "points": 18,
+        "description": "The content promises employment or investment returns and may be soliciting money or personal information.",
+    },
+    {
+        "name": "Government identity impersonation",
+        "category": "government_impersonation",
+        "pattern": r"\b(?:aadhaar|income tax|gst|rbi|uidai|passport office|government|police)\b.{0,80}\b(?:verify|pay|fine|fee|suspend|arrest|update|share)\b",
+        "severity": "HIGH",
+        "points": 24,
+        "description": "The content uses a government identity with a payment, verification, or threat request.",
+    },
+    {
+        "name": "Suspicious email sender",
+        "category": "email_impersonation",
+        "pattern": r"(?i)(?:from|sender|reply[- ]?to)\s*:\s*[^\s@]+@[^\s@]+",
+        "severity": "LOW",
+        "points": 5,
+        "description": "An email sender field is present and should be checked against the organisation's official domain.",
+    },
 ]
 
 PHONE_PATTERN = re.compile(r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)")
@@ -697,6 +807,42 @@ def inspect_brand_impersonation(hostname, indicators):
                 "brand_impersonation",
             )
             return
+
+
+def validate_external_url(raw_url):
+    """Reject schemes and destinations that could turn an external scan into SSRF."""
+    candidate = raw_url.strip()
+    if re.match(r"(?i)^[a-z][a-z0-9+.-]*:", candidate) and not re.match(r"(?i)^https?://", candidate):
+        return False, "Only HTTP and HTTPS URLs can be scanned."
+    if not re.match(r"(?i)^https?://", candidate):
+        candidate = "https://" + candidate
+    try:
+        parsed = urlsplit(candidate)
+        hostname = normalize_hostname(parsed.hostname or "")
+        port = parsed.port
+    except (ValueError, UnicodeError):
+        return False, "Malformed URL."
+    if parsed.scheme.lower() not in {"http", "https"} or not hostname:
+        return False, "Only HTTP and HTTPS URLs can be scanned."
+    if port and port not in {80, 443}:
+        return False, "Non-standard URL ports are not scanned externally."
+    if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".localhost"):
+        return False, "Local destinations cannot be scanned."
+    if is_ip_address(hostname):
+        address = ipaddress.ip_address(hostname)
+        if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved:
+            return False, "Private or local destinations cannot be scanned."
+        return True, candidate
+    try:
+        resolved = socket.getaddrinfo(hostname, port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        for item in resolved:
+            address = ipaddress.ip_address(item[4][0])
+            if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved:
+                return False, "The destination resolves to a private or local address."
+    except (OSError, ValueError):
+        # DNS may be temporarily unavailable; URLScan can still provide an independent result.
+        pass
+    return True, candidate
 
 
 # ============================================================
@@ -958,6 +1104,17 @@ def inspect_qr_text(text, indicators):
         add_indicator(indicators, "QR or UPI payment content", "Payment identifiers or QR instructions were found. A QR scan can authorize a payment even when the message calls it a refund or receipt.", "HIGH", 24, "qr_scam")
 
 
+def inspect_email_signals(text, indicators):
+    addresses = re.findall(r"(?i)(?<![\w.-])[\w.+-]+@[\w.-]+\.[a-z]{2,63}", text)
+    for address in addresses[:5]:
+        domain = address.rsplit("@", 1)[-1].lower().rstrip(".")
+        if any(brand in domain and not any(domain == official or domain.endswith("." + official) for official in domains) for brand, domains in BRAND_DOMAINS.items()):
+            add_indicator(indicators, "Email sender domain impersonation", "The sender address contains a known brand name but does not use its configured official domain.", "HIGH", 28, "email_impersonation")
+            break
+    if re.search(r"(?i)\b(?:spf|dkim|dmarc)\s*[:=]\s*(?:fail|none|softfail|neutral)\b", text):
+        add_indicator(indicators, "Email authentication result is not passing", "The supplied email metadata contains an SPF, DKIM, or DMARC result that is not a pass. This is evidence from the supplied headers, not an independent verification.", "HIGH", 24, "email_authentication")
+
+
 # ============================================================
 # CONTEXT ANALYSIS
 # ============================================================
@@ -1068,6 +1225,35 @@ def calculate_risk_score(indicators):
     return min(100, score)
 
 
+def classify_threat_category(indicators):
+    category_names = {
+        "credentials": "OTP / Credential Theft",
+        "financial": "Banking Scam",
+        "upi_scam": "UPI Scam",
+        "job_investment_scam": "Job or Investment Scam",
+        "digital_arrest": "Government / Digital Arrest Scam",
+        "brand_impersonation": "Brand Impersonation",
+        "email_impersonation": "Phishing Email",
+        "email_authentication": "Phishing Email",
+        "qr_scam": "QR Payment Scam",
+        "phone_scam": "Phone Scam",
+        "malicious_download": "Malicious Download",
+    }
+    ranked = sorted(indicators, key=lambda item: (SEVERITY_ORDER.get(item["severity"], 0), item["points"]), reverse=True)
+    for item in ranked:
+        if item["category"] in category_names:
+            return category_names[item["category"]]
+    return "General Suspicious Content" if ranked else "No specific threat category"
+
+
+def calculate_confidence(indicators, content):
+    if not indicators:
+        return 18
+    high_quality = sum(1 for item in indicators if item["severity"] in {"HIGH", "CRITICAL"})
+    corroboration = len({item["category"] for item in indicators})
+    return min(98, 35 + high_quality * 12 + corroboration * 6 + (10 if extract_urls(content) else 0))
+
+
 def classify_risk(score, indicators):
     has_critical = any(
         item["severity"] == "CRITICAL"
@@ -1123,6 +1309,7 @@ def analyze_content(content: str):
 
     inspect_content_rules(text, indicators)
     inspect_phone_numbers(text, indicators)
+    inspect_email_signals(text, indicators)
     inspect_qr_text(text, indicators)
     detected_languages = inspect_language(text, indicators)
 
@@ -1192,6 +1379,9 @@ def analyze_content(content: str):
         "analysis_version": "4.1.0",
         "detected_languages": detected_languages,
         "detected_features": sorted({item["category"] for item in unique_indicators}),
+        "threat_category": classify_threat_category(unique_indicators),
+        "confidence": calculate_confidence(unique_indicators, text),
+        "evidence_summary": [item["name"] for item in unique_indicators[:5]],
         "score_explanation": (
             "The score is a heuristic assessment based on detected indicators "
             "and contextual combinations. It is not a probability or a guarantee "
@@ -1204,6 +1394,9 @@ def submit_urlscan(url):
     """Submit one URL to urlscan.io without making it a hard dependency."""
     if not URLSCAN_API_KEY or httpx is None:
         return {"status": "disabled", "reason": "URLSCAN_API_KEY is not configured."}
+    safe, reason = validate_external_url(url)
+    if not safe:
+        return {"status": "blocked", "reason": reason}
     try:
         response = httpx.post(
             "https://urlscan.io/api/v1/scan",
@@ -1257,10 +1450,50 @@ def get_urlscan_result(scan_id):
         return {"status": "error", "reason": "URLScan result is temporarily unavailable."}
 
 
+def get_virustotal_url_result(url):
+    """Optional, read-only VirusTotal enrichment; never blocks base analysis."""
+    if not VIRUSTOTAL_API_KEY or httpx is None:
+        return {"status": "disabled", "source": "VirusTotal"}
+    safe, reason = validate_external_url(url)
+    if not safe:
+        return {"status": "blocked", "source": "VirusTotal", "reason": reason}
+    url_id = base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
+    try:
+        response = httpx.get(f"https://www.virustotal.com/api/v3/urls/{url_id}", headers={"x-apikey": VIRUSTOTAL_API_KEY}, timeout=10)
+        if response.status_code == 404:
+            return {"status": "not_found", "source": "VirusTotal"}
+        if response.status_code == 429:
+            return {"status": "rate_limited", "source": "VirusTotal"}
+        if response.status_code != 200:
+            return {"status": "error", "source": "VirusTotal"}
+        attributes = response.json().get("data", {}).get("attributes", {})
+        return {"status": "ready", "source": "VirusTotal", "stats": attributes.get("last_analysis_stats", {}), "reputation": attributes.get("reputation")}
+    except Exception:
+        logger.warning("VirusTotal lookup failed.", exc_info=True)
+        return {"status": "error", "source": "VirusTotal"}
+
+
 def persist_scan(result, content, user_email=None, input_type="text"):
-    """Best-effort scan history persistence; detection must remain available offline."""
-    if SUPABASE_CLIENT is None:
+    """Persist private history locally; mirror to Supabase only when configured."""
+    if not user_email:
         return False
+    try:
+        with get_db() as connection:
+            user = connection.execute("SELECT id FROM users WHERE email = ? COLLATE NOCASE", (user_email,)).fetchone()
+            if not user:
+                return False
+            connection.execute(
+                """INSERT INTO scan_history
+                (user_id, input_type, content_hash, content_preview, risk_score, risk_level, confidence, threat_category, verdict, result_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user["id"], input_type, hashlib.sha256(content.encode("utf-8")).hexdigest(), content[:240], result["risk_score"], result["risk_level"], result.get("confidence", 0), result.get("threat_category", "General review"), result["verdict"], json.dumps(result, ensure_ascii=False)),
+            )
+        local_saved = True
+    except sqlite3.Error:
+        logger.warning("Could not persist local scan history.", exc_info=True)
+        local_saved = False
+    if SUPABASE_CLIENT is None:
+        return local_saved
     try:
         SUPABASE_CLIENT.table("scan_history").insert({
             "user_email": user_email,
@@ -1272,10 +1505,10 @@ def persist_scan(result, content, user_email=None, input_type="text"):
             "indicators": result["indicators"],
             "analyzed_urls": result.get("analyzed_urls", []),
         }).execute()
-        return True
+        return local_saved
     except Exception:
         logger.warning("Could not persist scan history to Supabase.", exc_info=True)
-        return False
+        return local_saved
 
 
 def analyze_image_bytes(image_bytes: bytes, filename: str = "upload"):
@@ -1285,6 +1518,8 @@ def analyze_image_bytes(image_bytes: bytes, filename: str = "upload"):
         image = Image.open(io.BytesIO(image_bytes))
         image.verify()
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        if image.width * image.height > 25_000_000:
+            raise ValueError("Image dimensions are too large.")
     except Exception as exc:
         raise HTTPException(status_code=422, detail="The uploaded file is not a valid image.") from exc
 
@@ -1355,6 +1590,7 @@ def health():
 
 @app.post("/api/analyze")
 def analyze(payload: AnalyzeRequest, request: Request):
+    enforce_rate_limit(request, "analyze")
     content = payload.content.strip()
 
     if not content:
@@ -1366,10 +1602,16 @@ def analyze(payload: AnalyzeRequest, request: Request):
     try:
         result = analyze_content(content)
         user = request.session.get("user") or {}
+        result["input_type"] = payload.scan_type if payload.scan_type != "auto" else "text"
         result["urlscan_scans"] = [
             {"url": url, **submit_urlscan(url)}
             for url in result.get("analyzed_urls", [])[:3]
         ]
+        if VIRUSTOTAL_API_KEY:
+            result["virustotal_checks"] = [
+                {"url": url, **get_virustotal_url_result(url)}
+                for url in result.get("analyzed_urls", [])[:3]
+            ]
         result["history_saved"] = persist_scan(
             result,
             content,
@@ -1397,6 +1639,7 @@ def urlscan_result(scan_id: str):
 @app.post("/api/analyze/image")
 async def analyze_image(request: Request, file: UploadFile = File(...)):
     """Analyze screenshots and QR-code images without storing the upload."""
+    enforce_rate_limit(request, "image")
     allowed = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"}
     if file.content_type not in allowed:
         raise HTTPException(status_code=415, detail="Upload a PNG, JPEG, WEBP, BMP or GIF image.")
@@ -1414,12 +1657,62 @@ async def analyze_image(request: Request, file: UploadFile = File(...)):
     return result
 
 
+@app.get("/api/history")
+def history(request: Request, limit: int = 25, risk_level: str | None = None, category: str | None = None):
+    user = session_user(request)
+    limit = max(1, min(limit, MAX_HISTORY_ROWS))
+    clauses = ["user_id = ?"]
+    params = [int(user["id"])]
+    if risk_level:
+        clauses.append("risk_level = ?")
+        params.append(risk_level.upper())
+    if category:
+        clauses.append("threat_category = ?")
+        params.append(category[:80])
+    with get_db() as connection:
+        rows = connection.execute(f"SELECT id, input_type, content_preview, risk_score, risk_level, confidence, threat_category, verdict, created_at FROM scan_history WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, id DESC LIMIT ?", (*params, limit)).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.get("/api/history/stats")
+def history_stats(request: Request):
+    user = session_user(request)
+    with get_db() as connection:
+        totals = connection.execute("SELECT COUNT(*) AS total, SUM(CASE WHEN risk_level IN ('HIGH', 'CRITICAL') THEN 1 ELSE 0 END) AS dangerous, SUM(CASE WHEN risk_level = 'MEDIUM' THEN 1 ELSE 0 END) AS suspicious, SUM(CASE WHEN risk_level = 'LOW' THEN 1 ELSE 0 END) AS low FROM scan_history WHERE user_id = ?", (int(user["id"]),)).fetchone()
+        categories = connection.execute("SELECT threat_category, COUNT(*) AS count FROM scan_history WHERE user_id = ? GROUP BY threat_category ORDER BY count DESC LIMIT 8", (int(user["id"]),)).fetchall()
+    return {"total": totals["total"] or 0, "dangerous": totals["dangerous"] or 0, "suspicious": totals["suspicious"] or 0, "low": totals["low"] or 0, "categories": [dict(row) for row in categories]}
+
+
+@app.get("/api/history/{scan_id}")
+def history_detail(scan_id: int, request: Request):
+    user = session_user(request)
+    with get_db() as connection:
+        row = connection.execute("SELECT result_json, created_at FROM scan_history WHERE id = ? AND user_id = ?", (scan_id, int(user["id"]))).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Analysis report not found.")
+    result = json.loads(row["result_json"])
+    result["history_id"] = scan_id
+    result["created_at"] = row["created_at"]
+    return result
+
+
+@app.delete("/api/history/{scan_id}")
+def delete_history(scan_id: int, request: Request):
+    user = session_user(request)
+    with get_db() as connection:
+        cursor = connection.execute("DELETE FROM scan_history WHERE id = ? AND user_id = ?", (scan_id, int(user["id"])))
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Analysis report not found.")
+    return {"ok": True}
+
+
 # ============================================================
 # AUTHENTICATION
 # ============================================================
 
 @app.post("/api/auth/signup", status_code=201)
 def signup(payload: SignupRequest, request: Request):
+    enforce_rate_limit(request, "auth")
     name = payload.name.strip()
     email = payload.email.strip().lower()
 
@@ -1475,6 +1768,7 @@ def signup(payload: SignupRequest, request: Request):
 
 @app.post("/api/auth/login")
 def login(payload: LoginRequest, request: Request):
+    enforce_rate_limit(request, "auth")
     email = payload.email.strip().lower()
 
     with get_db() as connection:

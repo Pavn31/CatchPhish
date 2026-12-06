@@ -99,6 +99,13 @@ const simpleImpact = document.getElementById("simple-impact");
 const simpleAdvice = document.getElementById("simple-advice");
 
 const reportTimestamp = document.getElementById("report-timestamp");
+const resultCategory = document.getElementById("result-category");
+const resultConfidence = document.getElementById("result-confidence");
+const metricTotal = document.getElementById("metric-total");
+const metricDangerous = document.getElementById("metric-dangerous");
+const metricSuspicious = document.getElementById("metric-suspicious");
+const historyList = document.getElementById("history-list");
+const refreshHistory = document.getElementById("refresh-history");
 
 // Mobile navigation
 const mobileMenuToggle = document.getElementById("mobile-menu-toggle");
@@ -144,6 +151,7 @@ function showDashboard(session) {
     }
 
     clearAuthMessage();
+    void loadWorkspaceData();
 }
 
 function showLoginScreen() {
@@ -809,6 +817,9 @@ function normalizeResponse(data) {
 
         tags,
 
+        category: toText(firstDefined(nested, ["threat_category", "category"]), "General review"),
+        confidence: normalizeScore(firstDefined(nested, ["confidence"], 0)),
+
         rawLevel: toText(suppliedLevel, risk.label),
 
         // Optional explanation fields supplied by the backend
@@ -837,6 +848,53 @@ function normalizeResponse(data) {
         )
     };
 }
+
+async function loadWorkspaceData() {
+    try {
+        const [statsResponse, historyResponse] = await Promise.all([
+            fetch(`${API_BASE_URL}/api/history/stats`, { credentials: "include", headers: { Accept: "application/json" } }),
+            fetch(`${API_BASE_URL}/api/history?limit=8`, { credentials: "include", headers: { Accept: "application/json" } })
+        ]);
+        if (!statsResponse.ok || !historyResponse.ok) return;
+        const stats = await statsResponse.json();
+        const history = await historyResponse.json();
+        if (metricTotal) metricTotal.innerHTML = `${stats.total || 0}<span class="metric-unit"> analyses</span>`;
+        if (metricDangerous) metricDangerous.innerHTML = `${stats.dangerous || 0}<span class="metric-unit"> high risk</span>`;
+        if (metricSuspicious) metricSuspicious.innerHTML = `${stats.suspicious || 0}<span class="metric-unit"> suspicious</span>`;
+        renderHistory(history.items || []);
+    } catch {
+        // The analyzer remains usable when optional workspace metrics are unavailable.
+    }
+}
+
+function renderHistory(items) {
+    if (!historyList) return;
+    historyList.replaceChildren();
+    if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-indicators";
+        empty.textContent = "No saved analyses yet.";
+        historyList.appendChild(empty);
+        return;
+    }
+    items.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "history-row";
+        const summary = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = item.threat_category || item.input_type || "Analysis";
+        const preview = document.createElement("p");
+        preview.textContent = item.content_preview || "Stored analysis report";
+        summary.append(title, preview);
+        const status = document.createElement("span");
+        status.className = `history-risk risk-${String(item.risk_level || "low").toLowerCase()}`;
+        status.textContent = `${item.risk_score}/100 · ${item.risk_level}`;
+        row.append(summary, status);
+        historyList.appendChild(row);
+    });
+}
+
+if (refreshHistory) refreshHistory.addEventListener("click", loadWorkspaceData);
 
 
 /* =========================================================
@@ -1116,6 +1174,9 @@ function renderResults(result) {
     if (resultDescription) {
         resultDescription.textContent = result.description;
     }
+
+    if (resultCategory) resultCategory.textContent = result.category;
+    if (resultConfidence) resultConfidence.textContent = result.confidence ? `${result.confidence}%` : "Not available";
 
     // Impact
     if (impactDescription) {

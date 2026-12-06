@@ -17,6 +17,10 @@ services:
         sync: false
       - key: URLSCAN_API_KEY
         sync: false
+      - key: VIRUSTOTAL_API_KEY
+        sync: false
+      - key: DATABASE_PATH
+        value: /tmp/catchphish.db
       - key: FRONTEND_URLS
         value: https://catchphish-front.onrender.com
 
