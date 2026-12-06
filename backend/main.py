@@ -1616,7 +1616,7 @@ def analyze(payload: AnalyzeRequest, request: Request):
             result,
             content,
             user.get("email"),
-            "text",
+            payload.scan_type if payload.scan_type != "auto" else "text",
         )
         return result
 

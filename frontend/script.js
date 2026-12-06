@@ -1415,6 +1415,9 @@ if (form) {
         try {
             const result = await analyzeContent(content, imageFile);
             renderResults(result);
+            // Keep workspace totals and recent history in sync immediately after
+            // a successful analysis, not only after a page reload or manual refresh.
+            await loadWorkspaceData();
             void pollUrlScan(result);
 
         } catch (error) {
