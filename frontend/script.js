@@ -56,6 +56,28 @@ const rememberMe = document.getElementById("remember-me");
 const userAvatar = document.getElementById("user-avatar");
 const userDisplay = document.getElementById("user-display");
 const logoutBtn = document.getElementById("logout-btn");
+const themeToggle = document.getElementById("theme-toggle");
+const themeToggleLabel = themeToggle?.querySelector(".theme-toggle-label");
+
+function applyTheme(theme) {
+    const nextTheme = theme === "cream" ? "cream" : "dark";
+    document.documentElement.dataset.theme = nextTheme;
+    if (themeToggleLabel) themeToggleLabel.textContent = nextTheme === "cream" ? "Dark mode" : "Cream mode";
+    if (themeToggle) themeToggle.setAttribute("aria-label", `Switch to ${nextTheme === "cream" ? "dark" : "cream"} theme`);
+    try { localStorage.setItem("catchphish-theme", nextTheme); } catch { /* storage may be disabled */ }
+}
+
+if (themeToggle) {
+    themeToggle.addEventListener("click", () => {
+        applyTheme(document.documentElement.dataset.theme === "cream" ? "dark" : "cream");
+    });
+}
+
+try {
+    applyTheme(localStorage.getItem("catchphish-theme") || "dark");
+} catch {
+    applyTheme("dark");
+}
 
 // Analyzer
 const form = document.getElementById("analyze-form");

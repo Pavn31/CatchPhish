@@ -1,6 +1,6 @@
 
 /* =========================================================
-   CATCHPHISH — MATTE CHERRY SECURITY DASHBOARD
+   CATCHPHISH — CYBER CONSOLE SECURITY DASHBOARD
    ========================================================= */
 
    :root {
@@ -33,6 +33,25 @@
     --radius: 9px;
 }
 
+html[data-theme="cream"] {
+    color-scheme: light;
+    --bg: #f3eee4;
+    --surface: #fffaf1;
+    --surface-raised: #f8f1e6;
+    --surface-soft: #eee4d5;
+    --border: #d8cbbb;
+    --border-soft: #e7dccd;
+    --text: #1d2730;
+    --muted: #647078;
+    --subtle: #8b8b85;
+    --accent: #007f7b;
+    --accent-hover: #d35b43;
+    --accent-soft: rgba(0, 127, 123, .12);
+    --green: #25865e;
+    --yellow: #ae7622;
+    --red: #b7434f;
+}
+
 /* =========================================================
    RESET AND GLOBAL
    ========================================================= */
@@ -55,6 +74,12 @@ body {
     font-size: 14px;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
+    background-image: linear-gradient(rgba(49, 230, 211, .035) 1px, transparent 1px), linear-gradient(90deg, rgba(49, 230, 211, .035) 1px, transparent 1px);
+    background-size: 32px 32px;
+}
+
+html[data-theme="cream"] body {
+    background-image: linear-gradient(rgba(0, 127, 123, .045) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 127, 123, .045) 1px, transparent 1px);
 }
 
 body,
@@ -164,6 +189,47 @@ input { transition: border-color 160ms ease, background-color 160ms ease, color 
 .page-heading h1,
 .section-heading h2,
 .result-card-heading h3 { letter-spacing: -.045em; }
+
+/* Cyber console polish */
+.topbar,
+.sidebar,
+.metric-card,
+.analyzer-card,
+.result-card,
+.history-row,
+.auth-card {
+    backdrop-filter: blur(14px);
+}
+
+.sidebar { border-right-color: color-mix(in srgb, var(--accent) 22%, var(--border)); }
+.brand-icon, .auth-brand-icon { box-shadow: 0 0 24px var(--accent-soft); }
+.brand-name, .auth-heading h1, .page-heading h1 { text-shadow: 0 0 24px var(--accent-soft); }
+.metric-card, .result-card, .analyzer-card { border-color: color-mix(in srgb, var(--accent) 18%, var(--border)); }
+.metric-card:hover, .history-row:hover { box-shadow: 0 0 0 1px var(--accent), 0 15px 36px rgba(0, 0, 0, .18); }
+.status-dot { box-shadow: 0 0 10px currentColor; }
+
+.theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-raised);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .35px;
+    transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+.theme-toggle:hover { border-color: var(--accent); color: var(--text); }
+.theme-toggle-icon { color: var(--accent); font-size: 14px; line-height: 1; }
+
+@media (max-width: 700px) {
+    .theme-toggle-label { display: none; }
+    .theme-toggle { width: 34px; justify-content: center; padding: 0; }
+}
 
 @media (max-width: 600px) {
     .history-row { align-items: flex-start; flex-direction: column; }
