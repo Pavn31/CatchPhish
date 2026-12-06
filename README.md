@@ -8,7 +8,7 @@
 
 Check suspicious links, messages, emails, screenshots and QR codes before you trust them.
 
-<a href="[https://catchphish.pavn31.dpdns.org/](https://catchphish-front.onrender.com)">Live App</a> ·
+<a href="https://catchphish.pavn31.dpdns.org/">Live App</a> ·
 <a href="https://catchphish-bxab.onrender.com/docs">API Docs</a> ·
 <a href="https://github.com/Pavn31/CatchPhish">Source Code</a>
 
