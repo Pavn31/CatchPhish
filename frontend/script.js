@@ -917,7 +917,33 @@ async function loadWorkspaceData() {
         });
     }
 
-    return statsOk && historyOk;
+    return { statsOk, historyOk };
+}
+
+function incrementMetric(metric, unit) {
+    if (!metric) return;
+    const current = Number.parseInt(metric.textContent, 10);
+    if (Number.isNaN(current)) return;
+    metric.innerHTML = `${current + 1}<span class="metric-unit"> ${unit}</span>`;
+}
+
+function prependLocalHistoryItem(result, content) {
+    if (!historyList) return;
+
+    const row = document.createElement("div");
+    row.className = "history-row history-row-current";
+    const summary = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = result.category || "Analysis";
+    const preview = document.createElement("p");
+    preview.textContent = content.slice(0, 240) || "Image analysis";
+    summary.append(title, preview);
+    const status = document.createElement("span");
+    status.className = `history-risk risk-${String(result.risk.key || "low").toLowerCase()}`;
+    status.textContent = `${result.score}/100 · ${result.risk.label}`;
+    row.append(summary, status);
+    historyList.querySelector(".empty-indicators")?.remove();
+    historyList.prepend(row);
 }
 
 function renderHistory(items) {
@@ -1470,7 +1496,13 @@ if (form) {
             renderResults(result);
             // Keep workspace totals and recent history in sync immediately after
             // a successful analysis, not only after a page reload or manual refresh.
-            await loadWorkspaceData();
+            const workspaceState = await loadWorkspaceData();
+            if (!workspaceState.statsOk) {
+                incrementMetric(metricTotal, "analyses");
+                if (["high", "critical"].includes(result.risk.key)) incrementMetric(metricDangerous, "high risk");
+                if (result.risk.key === "medium") incrementMetric(metricSuspicious, "suspicious");
+            }
+            if (!workspaceState.historyOk) prependLocalHistoryItem(result, content);
             void pollUrlScan(result);
 
         } catch (error) {
