@@ -879,29 +879,45 @@ function normalizeResponse(data) {
 }
 
 async function loadWorkspaceData() {
-    try {
-        const [statsResponse, historyResponse] = await Promise.all([
-            fetch(`${API_BASE_URL}/api/history/stats`, { cache: "no-store", credentials: "include", headers: { Accept: "application/json" } }),
-            fetch(`${API_BASE_URL}/api/history?limit=8`, { cache: "no-store", credentials: "include", headers: { Accept: "application/json" } })
-        ]);
-        if (!statsResponse.ok || !historyResponse.ok) {
-            console.warn("Workspace history could not be refreshed", {
-                statsStatus: statsResponse.status,
-                historyStatus: historyResponse.status
-            });
-            return false;
+    const requestOptions = {
+        cache: "no-store",
+        credentials: "include",
+        headers: { Accept: "application/json" }
+    };
+    const [statsResult, historyResult] = await Promise.allSettled([
+        fetch(`${API_BASE_URL}/api/history/stats`, requestOptions),
+        fetch(`${API_BASE_URL}/api/history?limit=8`, requestOptions)
+    ]);
+
+    let statsOk = false;
+    let historyOk = false;
+
+    if (statsResult.status === "fulfilled" && statsResult.value.ok) {
+        const stats = await statsResult.value.json().catch(() => null);
+        if (stats) {
+            if (metricTotal) metricTotal.innerHTML = `${stats.total || 0}<span class="metric-unit"> analyses</span>`;
+            if (metricDangerous) metricDangerous.innerHTML = `${stats.dangerous || 0}<span class="metric-unit"> high risk</span>`;
+            if (metricSuspicious) metricSuspicious.innerHTML = `${stats.suspicious || 0}<span class="metric-unit"> suspicious</span>`;
+            statsOk = true;
         }
-        const stats = await statsResponse.json();
-        const history = await historyResponse.json();
-        if (metricTotal) metricTotal.innerHTML = `${stats.total || 0}<span class="metric-unit"> analyses</span>`;
-        if (metricDangerous) metricDangerous.innerHTML = `${stats.dangerous || 0}<span class="metric-unit"> high risk</span>`;
-        if (metricSuspicious) metricSuspicious.innerHTML = `${stats.suspicious || 0}<span class="metric-unit"> suspicious</span>`;
-        renderHistory(history.items || []);
-        return true;
-    } catch {
-        console.warn("Workspace history request failed");
-        return false;
     }
+
+    if (historyResult.status === "fulfilled" && historyResult.value.ok) {
+        const history = await historyResult.value.json().catch(() => null);
+        if (history) {
+            renderHistory(history.items || []);
+            historyOk = true;
+        }
+    }
+
+    if (!statsOk || !historyOk) {
+        console.warn("Workspace data could not be fully refreshed", {
+            statsStatus: statsResult.status === "fulfilled" ? statsResult.value.status : "network-error",
+            historyStatus: historyResult.status === "fulfilled" ? historyResult.value.status : "network-error"
+        });
+    }
+
+    return statsOk && historyOk;
 }
 
 function renderHistory(items) {
