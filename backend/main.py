@@ -1538,24 +1538,23 @@ def get_virustotal_url_result(url):
 
 
 def persist_scan(result, content, user_email=None, input_type="text"):
-    """Persist private history locally; mirror to Supabase only when configured."""
+    """Persist private history locally and in Supabase when configured."""
     if not user_email:
         return False
+    local_saved = False
     try:
         with get_db() as connection:
             user = connection.execute("SELECT id FROM users WHERE email = ? COLLATE NOCASE", (user_email,)).fetchone()
-            if not user:
-                return False
-            connection.execute(
-                """INSERT INTO scan_history
-                (user_id, input_type, content_hash, content_preview, risk_score, risk_level, confidence, threat_category, verdict, result_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (user["id"], input_type, hashlib.sha256(content.encode("utf-8")).hexdigest(), content[:240], result["risk_score"], result["risk_level"], result.get("confidence", 0), result.get("threat_category", "General review"), result["verdict"], json.dumps(result, ensure_ascii=False)),
-            )
-        local_saved = True
+            if user:
+                connection.execute(
+                    """INSERT INTO scan_history
+                    (user_id, input_type, content_hash, content_preview, risk_score, risk_level, confidence, threat_category, verdict, result_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (user["id"], input_type, hashlib.sha256(content.encode("utf-8")).hexdigest(), content[:240], result["risk_score"], result["risk_level"], result.get("confidence", 0), result.get("threat_category", "General review"), result["verdict"], json.dumps(result, ensure_ascii=False)),
+                )
+                local_saved = True
     except sqlite3.Error:
         logger.warning("Could not persist local scan history.", exc_info=True)
-        local_saved = False
     if SUPABASE_CLIENT is None:
         return local_saved
     try:
@@ -1569,10 +1568,29 @@ def persist_scan(result, content, user_email=None, input_type="text"):
             "indicators": result["indicators"],
             "analyzed_urls": result.get("analyzed_urls", []),
         }).execute()
-        return local_saved
+        return True
     except Exception:
         logger.warning("Could not persist scan history to Supabase.", exc_info=True)
         return local_saved
+
+
+def supabase_history_rows(user_email, limit=MAX_HISTORY_ROWS):
+    """Read durable history; return None when Supabase is unavailable."""
+    if SUPABASE_CLIENT is None:
+        return None
+    try:
+        response = (
+            SUPABASE_CLIENT.table("scan_history")
+            .select("id,user_email,input_type,content_hash,risk_score,risk_level,verdict,indicators,analyzed_urls")
+            .eq("user_email", user_email)
+            .order("id", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return response.data or []
+    except Exception:
+        logger.warning("Could not read scan history from Supabase.", exc_info=True)
+        return None
 
 
 def analyze_image_bytes(image_bytes: bytes, filename: str = "upload"):
@@ -1725,6 +1743,24 @@ async def analyze_image(request: Request, file: UploadFile = File(...)):
 def history(request: Request, limit: int = 25, risk_level: str | None = None, category: str | None = None):
     user = session_user(request)
     limit = max(1, min(limit, MAX_HISTORY_ROWS))
+    remote_rows = supabase_history_rows(user["email"], limit)
+    if remote_rows is not None:
+        items = []
+        for row in remote_rows:
+            if risk_level and str(row.get("risk_level", "")).upper() != risk_level.upper():
+                continue
+            items.append({
+                "id": row.get("id"),
+                "input_type": row.get("input_type", "text"),
+                "content_preview": row.get("content_preview") or "Stored analysis report",
+                "risk_score": row.get("risk_score", 0),
+                "risk_level": row.get("risk_level", "LOW"),
+                "confidence": row.get("confidence", 0),
+                "threat_category": row.get("threat_category") or row.get("input_type", "Analysis"),
+                "verdict": row.get("verdict", "Analysis complete"),
+                "created_at": row.get("created_at"),
+            })
+        return {"items": items[:limit]}
     clauses = ["user_id = ?"]
     params = [int(user["id"])]
     if risk_level:
@@ -1741,6 +1777,15 @@ def history(request: Request, limit: int = 25, risk_level: str | None = None, ca
 @app.get("/api/history/stats")
 def history_stats(request: Request):
     user = session_user(request)
+    remote_rows = supabase_history_rows(user["email"], MAX_HISTORY_ROWS)
+    if remote_rows is not None:
+        return {
+            "total": len(remote_rows),
+            "dangerous": sum(1 for row in remote_rows if str(row.get("risk_level", "")).upper() in {"HIGH", "CRITICAL"}),
+            "suspicious": sum(1 for row in remote_rows if str(row.get("risk_level", "")).upper() == "MEDIUM"),
+            "low": sum(1 for row in remote_rows if str(row.get("risk_level", "")).upper() == "LOW"),
+            "categories": [],
+        }
     with get_db() as connection:
         totals = connection.execute("SELECT COUNT(*) AS total, SUM(CASE WHEN risk_level IN ('HIGH', 'CRITICAL') THEN 1 ELSE 0 END) AS dangerous, SUM(CASE WHEN risk_level = 'MEDIUM' THEN 1 ELSE 0 END) AS suspicious, SUM(CASE WHEN risk_level = 'LOW' THEN 1 ELSE 0 END) AS low FROM scan_history WHERE user_id = ?", (int(user["id"]),)).fetchone()
         categories = connection.execute("SELECT threat_category, COUNT(*) AS count FROM scan_history WHERE user_id = ? GROUP BY threat_category ORDER BY count DESC LIMIT 8", (int(user["id"]),)).fetchall()
