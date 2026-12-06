@@ -347,14 +347,43 @@ if (authForm) {
 }
 
 if (forgotPassword) {
-    forgotPassword.addEventListener("click", (event) => {
+    forgotPassword.addEventListener("click", async (event) => {
         event.preventDefault();
-
-        showAuthMessage(
-            "Password reset emails are not configured in this demo.",
-            "info"
-        );
+        const email = authEmail?.value.trim().toLowerCase();
+        if (!email) {
+            showAuthMessage("Enter your email first, then choose Forgot password.", "info");
+            authEmail?.focus();
+            return;
+        }
+        forgotPassword.disabled = true;
+        try {
+            const data = await requestAuth("request-password-reset", { email });
+            showAuthMessage(data.message || "If the account exists, reset instructions have been sent.", "info");
+            if (data.reset_url && !data.reset_url.startsWith("http")) {
+                console.info("Development reset token:", data.reset_url);
+            }
+        } catch (error) {
+            showAuthMessage(error.message || "Could not request a password reset.");
+        } finally {
+            forgotPassword.disabled = false;
+        }
     });
+}
+
+async function completePasswordResetFromLink() {
+    const token = new URLSearchParams(window.location.search).get("reset_token");
+    if (!token) return false;
+    showLoginScreen();
+    const newPassword = window.prompt("Enter your new CatchPhish password (minimum 8 characters):");
+    if (!newPassword) return true;
+    try {
+        const data = await requestAuth("reset-password", { token, new_password: newPassword });
+        showAuthMessage(data.message || "Password reset successfully.", "success");
+        window.history.replaceState({}, document.title, window.location.pathname);
+    } catch (error) {
+        showAuthMessage(error.message || "This password reset link is invalid or expired.");
+    }
+    return true;
 }
 
 
@@ -1551,6 +1580,10 @@ async function initializeApp() {
     clearError();
 
     setAuthMode("login");
+
+    if (await completePasswordResetFromLink()) {
+        return;
+    }
 
     try {
         const response = await fetch(`${AUTH_API_URL}/me`, {

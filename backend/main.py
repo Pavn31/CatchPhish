@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
 import warnings
 import io
@@ -124,6 +125,12 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "").strip()
 URLSCAN_API_KEY = os.getenv("URLSCAN_API_KEY", "").strip()
 VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY", "").strip()
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
+SMTP_FROM = os.getenv("SMTP_FROM", SMTP_USER).strip()
+PASSWORD_RESET_URL = os.getenv("PASSWORD_RESET_URL", "").strip()
 SUPABASE_CLIENT = None
 
 if create_client and SUPABASE_URL and SUPABASE_SECRET_KEY and not SUPABASE_SECRET_KEY.startswith("CHANGE_ME"):
@@ -228,6 +235,19 @@ def initialize_database():
             )
             """
         )
+            connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at INTEGER NOT NULL,
+                used_at INTEGER,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
             connection.execute("CREATE INDEX IF NOT EXISTS idx_scan_history_user_created ON scan_history(user_id, created_at DESC)")
     except sqlite3.OperationalError:
         # Pure detector use and health diagnostics should still be importable when
@@ -264,6 +284,33 @@ def verify_password(
     candidate_hash, _ = hash_password(password, salt_hex)
 
     return hmac.compare_digest(candidate_hash, stored_hash)
+
+
+def hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def send_password_reset_email(email: str, reset_url: str):
+    if not all((SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM)):
+        return False
+    message = (
+        f"From: CatchPhish <{SMTP_FROM}>\r\n"
+        f"To: {email}\r\n"
+        "Subject: Reset your CatchPhish password\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        "A password reset was requested for your CatchPhish account.\n\n"
+        f"Reset your password using this link (valid for 1 hour):\n{reset_url}\n\n"
+        "If you did not request this, you can ignore this email.\n"
+    )
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as server:
+            server.starttls()
+            server.login(SMTP_USER, SMTP_PASSWORD)
+            server.sendmail(SMTP_FROM, [email], message)
+        return True
+    except Exception:
+        logger.warning("Password reset email delivery failed.", exc_info=True)
+        return False
 
 
 def public_user(row):
@@ -323,6 +370,23 @@ class LoginRequest(BaseModel):
             raise ValueError("Please enter a valid email address.")
 
         return value
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value):
+        value = value.strip().lower()
+        if not EMAIL_PATTERN.fullmatch(value):
+            raise ValueError("Please enter a valid email address.")
+        return value
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=40, max_length=160)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class AnalyzeRequest(BaseModel):
@@ -1800,6 +1864,59 @@ def login(payload: LoginRequest, request: Request):
         "message": "Login successful.",
         "user": user,
     }
+
+
+@app.post("/api/auth/request-password-reset")
+def request_password_reset(payload: PasswordResetRequest, request: Request):
+    enforce_rate_limit(request, "password-reset")
+    generic_message = "If an account exists for that email, reset instructions have been sent."
+    now = int(time.time())
+
+    with get_db() as connection:
+        row = connection.execute("SELECT id FROM users WHERE email = ? COLLATE NOCASE", (payload.email,)).fetchone()
+        if not row:
+            return {"message": generic_message}
+
+        connection.execute("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (now, row["id"]))
+        raw_token = secrets.token_urlsafe(48)
+        connection.execute(
+            "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (row["id"], hash_reset_token(raw_token), now + 3600, now),
+        )
+
+    reset_base = PASSWORD_RESET_URL or (FRONTEND_URLS[0] if FRONTEND_URLS else "")
+    reset_url = f"{reset_base}?reset_token={raw_token}" if reset_base else raw_token
+    delivered = send_password_reset_email(payload.email, reset_url)
+
+    response = {"message": generic_message, "delivery": "sent" if delivered else "unavailable"}
+    if not IS_PRODUCTION:
+        response["reset_url"] = reset_url
+    return response
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(payload: PasswordResetConfirm, request: Request):
+    enforce_rate_limit(request, "password-reset-confirm")
+    now = int(time.time())
+    token_hash = hash_reset_token(payload.token)
+
+    with get_db() as connection:
+        row = connection.execute(
+            "SELECT id, user_id FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+            (token_hash, now),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=400, detail="This password reset link is invalid or expired.")
+
+        password_hash, password_salt = hash_password(payload.new_password)
+        connection.execute(
+            "UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?",
+            (password_hash, password_salt, row["user_id"]),
+        )
+        connection.execute("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (now, row["user_id"]))
+
+    request.session.clear()
+    return {"message": "Password reset successfully. Please sign in with your new password."}
 
 
 @app.get("/api/auth/me")

@@ -97,6 +97,10 @@ Create `backend/.env` locally. Never commit secrets.
 | `VIRUSTOTAL_API_KEY` | Optional VirusTotal enrichment |
 | `SUPABASE_URL` | Optional Supabase project URL |
 | `SUPABASE_SECRET_KEY` | Optional server-side Supabase key |
+| `SMTP_HOST` / `SMTP_PORT` | Password-reset mail server |
+| `SMTP_USER` / `SMTP_PASSWORD` | Password-reset mail credentials |
+| `SMTP_FROM` | Password-reset sender address |
+| `PASSWORD_RESET_URL` | Frontend URL used in reset links |
 
 Without external API keys, the local detection engine continues to work.
 
@@ -106,6 +110,8 @@ Without external API keys, the local detection engine continues to work.
 |---|---|---|
 | `POST` | `/api/analyze` | Analyze text, URLs, SMS, email and payloads |
 | `POST` | `/api/analyze/image` | Analyze screenshots and QR images |
+| `POST` | `/api/auth/request-password-reset` | Send password-reset instructions |
+| `POST` | `/api/auth/reset-password` | Set a new password with a one-time token |
 | `GET` | `/api/health` | Service health check |
 | `GET` | `/api/urlscan/{scan_id}` | Poll a urlscan result |
 | `GET` | `/api/history` | Read the signed-in user's history |
