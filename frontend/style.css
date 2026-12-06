@@ -2400,3 +2400,91 @@ input { transition: border-color 160ms ease, background-color 160ms ease, color 
         padding: 15px;
     }
 }
+
+/* Final cyber-console finish */
+body::after {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: repeating-linear-gradient(0deg, transparent 0, transparent 3px, rgba(255, 255, 255, .012) 4px);
+    content: "";
+}
+
+html[data-theme="cream"] body::after { opacity: 0; }
+
+.sidebar {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 94%, var(--accent)), var(--surface));
+}
+
+.topbar {
+    border-bottom-color: color-mix(in srgb, var(--accent) 20%, var(--border-soft));
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+
+.topbar::after {
+    position: absolute;
+    right: 35px;
+    bottom: -1px;
+    left: 35px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: .45;
+    content: "";
+}
+
+.page-heading h1 {
+    font-size: clamp(31px, 3.4vw, 46px);
+    letter-spacing: -2.2px;
+}
+
+.eyebrow-line { width: 28px; box-shadow: 0 0 12px var(--accent); }
+
+.metric-card,
+.analyzer-card,
+.result-card {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 96%, var(--accent)), var(--surface));
+}
+
+.metric-card::before,
+.analyzer-card::before,
+.result-card::before {
+    position: absolute;
+    top: 0;
+    right: 14%;
+    left: 14%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: .7;
+    content: "";
+}
+
+.metric-value,
+.score-number { font-family: var(--mono); }
+
+.metric-icon,
+.input-heading-icon,
+.private-tag,
+.environment-tag {
+    box-shadow: inset 0 0 16px var(--accent-soft);
+}
+
+.button-primary {
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent-hover) 82%, var(--accent)));
+}
+
+.theme-toggle {
+    box-shadow: inset 0 0 14px var(--accent-soft), 0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+html[data-theme="cream"] .topbar::after { opacity: .25; }
+html[data-theme="cream"] .sidebar { box-shadow: 8px 0 30px rgba(71, 53, 31, .06); }
+html[data-theme="cream"] .metric-card,
+html[data-theme="cream"] .analyzer-card,
+html[data-theme="cream"] .result-card { box-shadow: 0 16px 32px rgba(71, 53, 31, .08); }
+
+@media (max-width: 700px) {
+    .topbar::after { right: 16px; left: 16px; }
+}
