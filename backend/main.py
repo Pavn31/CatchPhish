@@ -1808,6 +1808,19 @@ def history_detail(scan_id: int, request: Request):
 @app.delete("/api/history/{scan_id}")
 def delete_history(scan_id: int, request: Request):
     user = session_user(request)
+    if SUPABASE_CLIENT is not None:
+        try:
+            response = (
+                SUPABASE_CLIENT.table("scan_history")
+                .delete()
+                .eq("id", scan_id)
+                .eq("user_email", user["email"])
+                .execute()
+            )
+            if response.data:
+                return {"ok": True}
+        except Exception:
+            logger.warning("Could not delete scan history from Supabase.", exc_info=True)
     with get_db() as connection:
         cursor = connection.execute("DELETE FROM scan_history WHERE id = ? AND user_id = ?", (scan_id, int(user["id"])))
     if cursor.rowcount == 0:

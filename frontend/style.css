@@ -137,6 +137,9 @@ select {
 .history-row strong { display: block; color: var(--text); font-size: 13px; }
 .history-row p { max-width: 640px; margin: 4px 0 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .history-risk { flex: 0 0 auto; color: var(--muted); font-family: var(--mono); font-size: 10px; letter-spacing: .4px; }
+.history-delete { flex: 0 0 auto; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; }
+.history-delete:hover:not(:disabled) { border-color: var(--accent-hover); color: var(--accent-hover); }
+.history-delete:disabled { cursor: wait; opacity: .6; }
 .risk-high, .risk-critical { color: var(--red); }
 .risk-medium { color: var(--yellow); }
 .risk-low { color: var(--green); }

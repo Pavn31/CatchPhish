@@ -968,12 +968,44 @@ function renderHistory(items) {
         const status = document.createElement("span");
         status.className = `history-risk risk-${String(item.risk_level || "low").toLowerCase()}`;
         status.textContent = `${item.risk_score}/100 · ${item.risk_level}`;
-        row.append(summary, status);
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "history-delete";
+        deleteButton.dataset.historyId = String(item.id);
+        deleteButton.setAttribute("aria-label", "Delete this analysis");
+        deleteButton.textContent = "Delete";
+        row.append(summary, status, deleteButton);
         historyList.appendChild(row);
     });
 }
 
 if (refreshHistory) refreshHistory.addEventListener("click", loadWorkspaceData);
+
+if (historyList) {
+    historyList.addEventListener("click", async (event) => {
+        const deleteButton = event.target.closest(".history-delete");
+        if (!deleteButton || deleteButton.disabled) return;
+
+        const historyId = deleteButton.dataset.historyId;
+        if (!historyId || !window.confirm("Delete this analysis from your history?")) return;
+
+        deleteButton.disabled = true;
+        deleteButton.textContent = "Deleting…";
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/history/${encodeURIComponent(historyId)}`, {
+                method: "DELETE",
+                credentials: "include",
+                headers: { Accept: "application/json" }
+            });
+            if (!response.ok) throw new Error("The analysis could not be deleted.");
+            await loadWorkspaceData();
+        } catch (error) {
+            deleteButton.disabled = false;
+            deleteButton.textContent = "Delete";
+            showError(error.message || "The analysis could not be deleted.");
+        }
+    });
+}
 
 
 /* =========================================================
