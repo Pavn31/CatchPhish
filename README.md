@@ -1,65 +1,87 @@
 <div align="center">
 
-<img src="frontend/assets/Icon.png" width="84" height="84" alt="CatchPhish logo">
+<img src="frontend/assets/Icon.jpeg" width="96" height="96" alt="CatchPhish logo">
 
 # CatchPhish
 
-### Phishing detection that explains the risk.
+### 🛡️ Spot the bait before you take it.
 
-Check suspicious links, messages, emails, screenshots and QR codes before you trust them.
+CatchPhish is a security analysis workspace for checking suspicious messages, links, emails, screenshots and QR codes — and understanding *why* something looks risky.
 
-<a href="https://catchphish-front.onrender.com">Live App</a> ·
-<a href="https://catchphish-bxab.onrender.com/docs">API Docs</a> ·
-<a href="https://github.com/Pavn31/CatchPhish">Source Code</a>
+<p>
+  <a href="https://catchphish-front.onrender.com"><strong>Try the live app</strong></a>
+  ·
+  <a href="https://catchphish-bxab.onrender.com/docs">Explore the API</a>
+  ·
+  <a href="https://github.com/Pavn31/CatchPhish">View the source</a>
+</p>
 
-![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?style=flat-square&logo=fastapi&logoColor=white)
-![License](https://img.shields.io/badge/status-active-c03d59?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Status](https://img.shields.io/badge/status-active-c03d59?style=for-the-badge)
 
 </div>
 
-## Features
+<br>
 
-| Analysis | Detection coverage |
-|---|---|
-| **SMS & messages** | OTP theft, urgency, banking, UPI, rewards, job, investment and digital-arrest scams |
+> **🔍 Security should be understandable.** CatchPhish turns suspicious content into a risk score, evidence trail and clear next step — so people can pause before they click, reply or pay.
+
+## 🔎 What it checks
+
+| Input | Signals it can investigate |
+| --- | --- |
+| **Messages & SMS** | OTP theft, urgency, banking, UPI, rewards, jobs, investments and digital-arrest language |
 | **URLs** | Brand impersonation, shorteners, punycode, IP hosts, redirects, risky TLDs and downloads |
 | **Emails** | Sender-domain impersonation, payment fraud and supplied SPF/DKIM/DMARC evidence |
-| **QR codes** | Decode QR contents and analyze extracted destinations |
-| **Screenshots** | OCR text extraction, URL/phone detection and scam analysis |
-| **Phone numbers** | Normalize numbers and identify scam-pressure context |
+| **Screenshots** | OCR text extraction, URLs, phone numbers and scam language |
+| **QR codes** | QR decoding followed by destination analysis |
+| **Phone numbers** | Number normalization and scam-pressure context |
 
-### Every result includes
+Every analysis is designed to return:
 
-`Risk score` · `Confidence` · `Threat category` · `Severity` · `Evidence` · `Impact` · `Recommended action`
+`Risk score` · `Confidence` · `Threat category` · `Severity` · `Evidence` · `Potential impact` · `Recommended action`
 
-## Product flow
+## ⚙️ How it works
 
 ```text
-Submit content  →  Extract indicators  →  Score the evidence  →  Explain the risk
+  Submit content
+        │
+        ▼
+  Extract signals ──► Inspect URLs, domains, language, images and metadata
+        │
+        ▼
+  Score evidence ──► Classify risk, category and confidence
+        │
+        ▼
+  Explain the result ──► Show what to do next
 ```
 
-## Interface
+## ✨ Product highlights
 
-- Dark matte security dashboard
-- Cherry-red accent system
-- Responsive mobile layout
-- Private analysis history
-- Workspace statistics
-- Accessible loading, error and empty states
+- 🌙 Dark, responsive security dashboard with a focused cherry-red visual system
+- 🔐 Sign up, sign in, session management and password-reset flow
+- 🧾 Private analysis history with workspace statistics
+- 🖼️ Image uploads for screenshots and QR codes, with an 8 MB limit
+- 🌐 Optional urlscan.io and VirusTotal enrichment
+- 💾 SQLite-first local storage with optional Supabase mirroring
+- ✅ API keys kept server-side; unavailable integrations are reported honestly
 
-## Tech stack
+## 🧩 Architecture
 
-| Layer | Tools |
-|---|---|
-| Frontend | HTML5 · CSS3 · Vanilla JavaScript |
-| Backend | Python · FastAPI · Uvicorn |
-| Storage | SQLite · optional Supabase mirror |
-| Images | Pillow · OpenCV · optional Tesseract OCR |
-| Intelligence | Optional urlscan.io · VirusTotal |
-| Deployment | Render |
+```text
+┌──────────────────────┐       HTTP/JSON       ┌─────────────────────────┐
+│  Static frontend     │ ────────────────────► │  FastAPI backend        │
+│  HTML / CSS / JS     │                        │  Detection + auth       │
+└──────────────────────┘                        └───────────┬─────────────┘
+                                                            │
+                              ┌─────────────────────────────┼─────────────────────────────┐
+                              ▼                             ▼                             ▼
+                         SQLite / Supabase            urlscan.io                   VirusTotal
+```
 
-## Quick start
+## 🚀 Run it locally
+
+### 1️⃣ Clone and install
 
 ```bash
 git clone https://github.com/Pavn31/CatchPhish.git
@@ -70,68 +92,85 @@ source .venv/bin/activate       # Windows: .venv\Scripts\activate
 python -m pip install -r backend/requirements.txt
 ```
 
-Start the backend:
+### 2️⃣ Start the API
 
 ```bash
 uvicorn backend.main:app --reload --port 8000
 ```
 
-Serve the frontend in a second terminal:
+### 3️⃣ Serve the frontend
+
+In a second terminal:
 
 ```bash
 python3 -m http.server 5500 --directory frontend
 ```
 
-Open **http://127.0.0.1:5500**.
+Then open [http://127.0.0.1:5500](http://127.0.0.1:5500). Interactive API docs are available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
-## Environment variables
+## 🔧 Configuration
 
-Create `backend/.env` locally. Never commit secrets.
+Create `backend/.env` for local configuration. Keep secrets out of Git.
 
-| Variable | Purpose |
-|---|---|
-| `SESSION_SECRET` | Stable production session secret |
+| Variable | Description |
+| --- | --- |
+| `SESSION_SECRET` | Stable secret used to sign sessions |
 | `DATABASE_PATH` | Writable SQLite database path |
-| `FRONTEND_URLS` | Allowed frontend origins |
+| `FRONTEND_URLS` | Comma-separated allowed frontend origins |
 | `URLSCAN_API_KEY` | Optional private urlscan.io scans |
-| `VIRUSTOTAL_API_KEY` | Optional VirusTotal enrichment |
+| `VIRUSTOTAL_API_KEY` | Optional VirusTotal URL enrichment |
 | `SUPABASE_URL` | Optional Supabase project URL |
 | `SUPABASE_SECRET_KEY` | Optional server-side Supabase key |
-| `SMTP_HOST` / `SMTP_PORT` | Password-reset mail server |
-| `SMTP_USER` / `SMTP_PASSWORD` | Password-reset mail credentials |
+| `SMTP_HOST`, `SMTP_PORT` | Password-reset mail server |
+| `SMTP_USER`, `SMTP_PASSWORD` | Password-reset mail credentials |
 | `SMTP_FROM` | Password-reset sender address |
-| `PASSWORD_RESET_URL` | Frontend URL used in reset links |
+| `PASSWORD_RESET_URL` | Frontend base URL for reset links |
 
-Without external API keys, the local detection engine continues to work.
+The local detection engine works without the optional external API keys. 🎉
 
-## API
+## 📡 API at a glance
+
+### 📝 Analyze text
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/analyze \
+  -H 'Content-Type: application/json' \
+  -d '{"content":"Your bank account will be blocked. Verify now: https://example.com","scan_type":"auto"}'
+```
+
+### 🖼️ Analyze an image
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/analyze/image \
+  -F 'file=@suspicious-message.png'
+```
+
+### 🧭 Core endpoints
 
 | Method | Endpoint | Purpose |
-|---|---|---|
-| `POST` | `/api/analyze` | Analyze text, URLs, SMS, email and payloads |
-| `POST` | `/api/analyze/image` | Analyze screenshots and QR images |
-| `POST` | `/api/auth/request-password-reset` | Send password-reset instructions |
-| `POST` | `/api/auth/reset-password` | Set a new password with a one-time token |
-| `GET` | `/api/health` | Service health check |
-| `GET` | `/api/urlscan/{scan_id}` | Poll a urlscan result |
-| `GET` | `/api/history` | Read the signed-in user's history |
+| --- | --- | --- |
+| `POST` | `/api/analyze` | Analyze text, URLs, messages and email content |
+| `POST` | `/api/analyze/image` | Analyze screenshots and QR-code images |
+| `GET` | `/api/health` | Check service and storage health |
+| `GET` | `/api/history` | Read the signed-in user’s analysis history |
 | `GET` | `/api/history/stats` | Read private workspace statistics |
-| `GET` | `/api/history/{id}` | Read one private report |
-| `DELETE` | `/api/history/{id}` | Delete one private report |
+| `GET` | `/api/urlscan/{scan_id}` | Poll a urlscan result |
+| `POST` | `/api/auth/signup` | Create an account |
+| `POST` | `/api/auth/login` | Start an authenticated session |
+| `POST` | `/api/auth/request-password-reset` | Request reset instructions |
+| `POST` | `/api/auth/reset-password` | Set a new password with a one-time token |
 
-Interactive documentation: **`/docs`**
+## 🛡️ Security baseline
 
-## Security baseline
+- 🚫 Private and local destinations are blocked before external scanning.
+- 📦 Uploads are type-checked, size-limited, decoded as images and never executed.
+- 🔑 Passwords use PBKDF2-HMAC-SHA256 with unique salts.
+- ⏱️ Authentication and analysis routes have rate limiting.
+- 👤 History is scoped to the authenticated user.
+- 🔒 Secrets and third-party API keys stay on the backend.
+- ℹ️ Missing integrations are marked unavailable instead of being faked.
 
-- Private and local destinations are blocked before external scanning.
-- Uploads are size-limited, decoded as images and never executed.
-- Passwords use PBKDF2-HMAC-SHA256 with unique salts.
-- Auth and analysis endpoints have rate limiting.
-- History is scoped to the authenticated user.
-- API keys stay on the backend.
-- Missing integrations are labelled unavailable, never faked.
-
-## Testing
+## 🧪 Test and validate
 
 ```bash
 python -m pytest -q
@@ -139,7 +178,27 @@ python -m compileall -q backend
 node --check frontend/script.js
 ```
 
-## Team
+## ☁️ Deploying on Render
+
+The repository includes [`render.yaml`](render.yaml) for the API and static frontend. Set the secret environment variables in Render, then deploy the Blueprint. The configured health check is `/api/health`.
+
+## 📁 Project structure
+
+```text
+CatchPhish/
+├── backend/
+│   ├── main.py                  # FastAPI app and detection engine
+│   ├── requirements.txt         # Python dependencies
+│   └── supabase_schema.sql       # Optional Supabase schema
+├── frontend/
+│   ├── index.html               # App shell
+│   ├── script.js                # UI and API client
+│   ├── style.css                # Visual system and responsive layout
+│   └── assets/                  # Icons and app artwork
+└── render.yaml                  # Render deployment definition
+```
+
+## 👥 Team
 
 | [Pavn31](https://github.com/Pavn31) | [Seema-patil24](https://github.com/Seema-patil24) | [Shetty22](https://github.com/Shetty22) | [skk-07](https://github.com/skk-07) |
 |:---:|:---:|:---:|:---:|
@@ -147,6 +206,6 @@ node --check frontend/script.js
 
 <div align="center">
 
-**Stay alert. Verify first. Click second.**
+### 🚨 Stay alert. Verify first. Click second.
 
 </div>
